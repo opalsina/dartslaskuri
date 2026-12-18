@@ -29,6 +29,8 @@ const Detector = (() => {
   for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) inside[j * N + i] = Math.hypot(BX[i], BY[j]) <= RAD ? 1 : 0;
 
   let ref = null, base = null, prev = null, still = 0, waiting = false;
+  // Diagnostiikka: viimeisimmät luvut ja muutosmaski (näytetään pelinäkymässä, jos valittu)
+  const stats = { motion: 0, still: 0, area: 0, last: '', mask: null };
 
   // Suoristettu RGB-kuva taulusta (bilineaarinen näytteistys). Kuvan ulkopuolelle osuvat pikselit merkitään.
   function rectify(Hb) {
@@ -54,18 +56,27 @@ const Detector = (() => {
   }
 
   // Muutosmaski a vs b. Kirkkausero (esim. automaattivalotus) tasataan koko kuvan keskiarvolla.
+  // Pikseli on muuttunut vain, jos se eroaa KAIKISTA b:n 3×3-naapuruston pikseleistä: näin seurannan
+  // pieni värinä (alle 1 pikseli) ei näy taulun terävissä reunoissa muutoksena.
   function diff(a, b) {
     let sa = 0, sb = 0;
     for (let idx = 0; idx < N * N; idx += 7) {
       if (!a.ok[idx] || !b.ok[idx]) continue;
       const o = idx * 3; sa += a.px[o] + a.px[o + 1] + a.px[o + 2]; sb += b.px[o] + b.px[o + 1] + b.px[o + 2];
     }
-    const g = sb > 0 ? sa / sb : 1, m = new Uint8Array(N * N);
-    for (let idx = 0; idx < N * N; idx++) {
+    const g = sb > 0 ? sa / sb : 1, m = new Uint8Array(N * N), A = a.px, B = b.px;
+    for (let j = 1; j < N - 1; j++) for (let i = 1; i < N - 1; i++) {
+      const idx = j * N + i;
       if (!a.ok[idx] || !b.ok[idx]) continue;
-      const o = idx * 3;
-      const e = Math.abs(a.px[o] - g * b.px[o]) + Math.abs(a.px[o + 1] - g * b.px[o + 1]) + Math.abs(a.px[o + 2] - g * b.px[o + 2]);
-      if (e > T) m[idx] = 1;
+      const o = idx * 3, r = A[o], gg = A[o + 1], bl = A[o + 2];
+      let best = Infinity;
+      for (let dj = -1; dj <= 1 && best > T; dj++) for (let di = -1; di <= 1; di++) {
+        const q = idx + dj * N + di;
+        if (!b.ok[q]) continue;
+        const p = q * 3, e = Math.abs(r - g * B[p]) + Math.abs(gg - g * B[p + 1]) + Math.abs(bl - g * B[p + 2]);
+        if (e < best) { best = e; if (best <= T) break; }
+      }
+      if (best > T && best !== Infinity) m[idx] = 1;
     }
     return m;
   }
@@ -160,25 +171,31 @@ const Detector = (() => {
   function tick(Hb) {
     const cur = rectify(Hb);
     if (!prev) { prev = cur; return null; }
-    const motion = count(diff(cur, prev));
+    // Liike = muutos edelliseen kehykseen; avaus poistaa kohdistusvärinän ohuet reunaviivat.
+    const mm = open(diff(cur, prev)), motion = count(mm);
+    stats.motion = motion; stats.mask = mm;
     prev = cur;
-    if (motion > MOTION) { still = 0; return null; }
-    still++;
+    if (motion > MOTION) { still = 0; stats.still = 0; return null; }
+    still++; stats.still = still;
     if (!ref) { if (still >= STILL) { ref = cur; if (!base) base = cur; } return null; }
     if (still < STILL) return null;
 
     if (waiting) {
-      if (count(open(diff(cur, base))) < CLEAR_AREA) { waiting = false; ref = base = cur; return { type: 'clear' }; }
+      const cm = open(diff(cur, base)), ca = count(cm);
+      stats.area = ca; stats.mask = cm;
+      if (ca < CLEAR_AREA) { waiting = false; ref = base = cur; stats.last = 'tikat poistettu'; return { type: 'clear' }; }
       ref = cur;
       return null;
     }
     const raw = diff(cur, ref), m = open(raw), area = count(m);
+    stats.area = area; stats.mask = raw;
     // Ei uutta nuolta: vertailukuvaksi aina tuorein vakaa kuva (seuraa valaistusta ja kameran pientä liikettä).
     if (area < MIN_AREA) { ref = cur; return null; }
     ref = cur;
-    if (area > MAX_AREA) return { type: 'scene', area };
+    if (area > MAX_AREA) { stats.last = 'iso muutos ' + area; return { type: 'scene', area }; }
     const comp = largest(m);
-    if (comp.length < MIN_AREA) return null;
+    if (comp.length < MIN_AREA) { stats.last = 'hajanainen muutos ' + area; return null; }
+    stats.last = 'nuoli ' + comp.length;
     const [x, y] = findTip(grow(comp, raw), cameraFoot(Hb));
     const pts = [];
     for (let k = 0; k < comp.length; k += Math.max(1, Math.floor(comp.length / 300))) {
@@ -201,5 +218,6 @@ const Detector = (() => {
     // Käyttäjä kuittasi tikat poistetuiksi: nykyinen kuva on uuden vuoron alku.
     markCleared() { waiting = false; if (prev) ref = base = prev; },
     get waiting() { return waiting; },
+    stats, N, MIN_AREA, MOTION, STILL,
   };
 })();

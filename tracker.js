@@ -254,5 +254,5 @@ const Tracker = (() => {
   }
 
   // grab(src): kaappaa kehys (yhteinen seurannalle ja nuolen tunnistukselle), frame(): kaapatun kehyksen pikselit
-  return { grab, refine, frame: () => ({ data, W, H }) };
+  return { grab, refine, shift, frame: () => ({ data, W, H }) };
 })();

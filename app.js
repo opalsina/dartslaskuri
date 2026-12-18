@@ -128,8 +128,8 @@ function applyH(H) {
 
 /* ---------- Konenäkö: taulun seuranta (tracker.js) ja nuolen tunnistus (detector.js) ---------- */
 const TRACK_KEY = 'darts-seuranta', DETECT_KEY = 'darts-tunnistus';
-const track = { on: localStorage.getItem(TRACK_KEY) !== '0', ok: false, inliers: [], last: 0, saved: 0 };
-const det = { on: localStorage.getItem(DETECT_KEY) !== '0', last: null, msg: '' };
+const track = { on: localStorage.getItem(TRACK_KEY) !== '0', ok: false, okAt: 0, inliers: [], last: 0, saved: 0 };
+const det = { on: localStorage.getItem(DETECT_KEY) !== '0', debug: localStorage.getItem('darts-diag') === '1', last: null, msg: '' };
 
 function visionStep() {
   const src = source();
@@ -145,14 +145,16 @@ function visionStep() {
     if (r) {
       track.ok = r.good; track.inliers = r.inliers;
       if (r.good) {
-        applyH(r.H);
+        track.okAt = now;
+        // Alle 0,5 px:n korjauksia ei käytetä: taulun paikka ei väräjä, eikä värinä näy tunnistuksessa liikkeenä.
+        if (Tracker.shift(Hb, r.H) > 0.5) applyH(r.H);
         if (now - track.saved > 2000) { saveCalibration(); track.saved = now; }
       }
     }
     if (wasOk !== track.ok) { updateHint(); if (view === 'calib') calibStatus(); }
   }
-  // Tunnistus vain, kun taulun paikka tiedetään (seuranta lukittu tai seuranta pois päältä).
-  if (detecting && (!track.on || track.ok)) {
+  // Tunnistus vain, kun taulun paikka tiedetään (seuranta lukittu viimeisen sekunnin aikana tai seuranta pois).
+  if (detecting && (!track.on || now - track.okAt < 1000)) {
     const ev = Detector.tick(Hb);
     if (ev) onDetect(ev, now);
   }
@@ -163,8 +165,9 @@ function onDetect(ev, now) {
   if (ev.type !== 'dart') return;
   const [name] = score(ev.x, ev.y), d = scoreToDart(name);
   det.last = { x: ev.x, y: ev.y, name, pts: ev.pts, t: now };
-  det.msg = `Tunnistettu: ${name}. Jos väärin, paina Kumoa ja napauta oikeaa kohtaa.`;
-  dart(d.v, d.m);
+  det.msg = `Tunnistettu: ${name}. Väärin? Napauta tikkaa nuolipaikoissa ja korjaa.`;
+  sel = null;
+  dart(d.v, d.m, [ev.x, ev.y]);
 }
 function loadCalibration() {
   try {
@@ -244,6 +247,21 @@ function overlay(cv, cx) {
     });
   }
   // Viimeksi tunnistettu nuoli: muutosalue (sininen) ja kärki (punainen rengas + tulos), 5 s.
+  if (view === 'game' && det.debug) drawDiag(cv, cx, k);
+  // Korjattavat tikat numeroituina merkkeinä osumakohdissaan (valittu punaisella, edellinen vuoro himmeänä).
+  if (view === 'game' && Hb && S) {
+    const e = editable();
+    e.darts.forEach((d, i) => {
+      if (!d.pos) return;
+      const [u, v] = P(d.pos[0], d.pos[1]), on = sel === i;
+      cx.globalAlpha = e.prev && !on ? 0.55 : 1;
+      cx.fillStyle = on ? '#e0503a' : '#f3ead6'; cx.strokeStyle = '#000'; cx.lineWidth = 2 * k;
+      cx.beginPath(); cx.arc(u, v, 8 * k, 0, 7); cx.fill(); cx.stroke();
+      cx.fillStyle = on ? '#fff' : '#0f2a20'; cx.font = `700 ${11 * k}px sans-serif`;
+      cx.textAlign = 'center'; cx.textBaseline = 'middle'; cx.fillText(i + 1, u, v + 0.5 * k);
+      cx.textAlign = 'start'; cx.textBaseline = 'alphabetic'; cx.globalAlpha = 1;
+    });
+  }
   if (view === 'game' && det.last && Hb && performance.now() - det.last.t < 5000) {
     cx.fillStyle = 'rgba(79,195,247,.8)';
     for (const [x, y] of det.last.pts) { const [u, v] = P(x, y); cx.fillRect(u - 1.5 * k, v - 1.5 * k, 3 * k, 3 * k); }
@@ -258,6 +276,41 @@ function overlay(cv, cx) {
     cx.strokeStyle = '#fff'; cx.lineWidth = 3 * k;
     cx.beginPath(); cx.arc(mark.x * W, mark.y * H, 10 * k, 0, 7); cx.stroke();
   }
+}
+// Diagnostiikka: tunnistuksen muutosmaski pienenä kuvana (taulu ylhäältä, punainen = muuttunut) ja luvut.
+const diagCv = document.createElement('canvas');
+function drawDiag(cv, cx, k) {
+  const st = Detector.stats, n = Detector.N, now = performance.now();
+  const tila = !det.on ? 'tunnistus pois päältä'
+    : !Hb || pts.length < 4 ? 'ei kalibrointia'
+    : !source() ? 'kamera ei päällä'
+    : track.on && now - track.okAt >= 1000 ? 'TAUKO: taulu ei seurannassa'
+    : S && S.over ? 'peli päättynyt'
+    : Detector.waiting ? 'odottaa tikkojen poistoa'
+    : 'valmis';
+  const size = 120 * k, x0 = 6 * k, y0 = cv.height - size - 46 * k;
+  if (st.mask) {
+    if (diagCv.width !== n) { diagCv.width = n; diagCv.height = n; }
+    const g = diagCv.getContext('2d'), id = g.createImageData(n, n), d = id.data;
+    for (let i = 0; i < n * n; i++) {
+      const o = i * 4, on = st.mask[i];
+      d[o] = on ? 255 : 20; d[o + 1] = on ? 60 : 40; d[o + 2] = on ? 60 : 30; d[o + 3] = 255;
+    }
+    g.putImageData(id, 0, 0);
+    cx.drawImage(diagCv, x0, y0, size, size);
+    cx.strokeStyle = '#ffe066'; cx.lineWidth = 1 * k;
+    cx.beginPath(); cx.arc(x0 + size / 2, y0 + size / 2, size / 2 * 170 / 225, 0, 7); cx.stroke();
+  }
+  const lines = [
+    `${tila}`,
+    `liike ${st.motion} (raja ${Detector.MOTION}) · vakaa ${st.still}/${Detector.STILL} · muutos ${st.area} (min ${Detector.MIN_AREA})`,
+    `viimeisin: ${st.last || '–'}`,
+  ];
+  cx.font = `600 ${11 * k}px sans-serif`;
+  const w = Math.max(...lines.map(s => cx.measureText(s).width)) + 12 * k;
+  cx.fillStyle = 'rgba(0,0,0,.7)'; cx.fillRect(x0, cv.height - 44 * k, w, 40 * k);
+  cx.fillStyle = '#fff';
+  lines.forEach((s, i) => cx.fillText(s, x0 + 6 * k, cv.height - 32 * k + i * 12.5 * k));
 }
 function frame() {
   const cv = view === 'calib' ? cvCal : view === 'game' ? cvGame : null;
@@ -298,8 +351,39 @@ function find(r, n) {
   for (const t of TH) { if (r - t[0] >= 2) { const x = find(r - t[0], n - 1); if (x) return [t[1], ...x]; } }
   return null;
 }
+// Suunnitellut katkot (lähde: darts katkot.txt). Muoto: pisteet:reitti, '-' = ei mahdollinen.
+const CHART = {};
+`
+2:D1|3:1 D1|4:D2|5:1 D2|6:D3|7:3 D2|8:D4|9:1 D4
+10:D5|11:3 D4|12:D6|13:5 D4|14:D7|15:7 D4|16:D8|17:1 D8
+18:D9|19:3 D8|20:D10|21:5 D8|22:D11|23:7 D8|24:D12|25:9 D8
+26:D13|27:11 D8|28:D14|29:13 D8|30:D15|31:15 D8|32:D16|33:1 D16
+34:D17|35:3 D16|36:D18|37:5 D16|38:D19|39:7 D16|40:D20|41:9 D16
+42:10 D16|43:11 D16|44:12 D16|45:13 D16|46:6 D20|47:15 D16|48:16 D16|49:9 D20
+50:Bull|51:11 D20|52:12 D20|53:13 D20|54:14 D20|55:15 D20|56:16 D20|57:17 D20
+58:18 D20|59:19 D20|60:20 D20|61:T15 D8|62:T10 D16|63:T13 D12|64:T16 D8|65:25 D20
+66:T10 D18|67:T17 D8|68:T20 D4|69:T19 D6|70:T10 D20|71:T13 D16|72:T16 D12|73:T19 D8
+74:T14 D16|75:T17 D12|76:T20 D8|77:T19 D10|78:T18 D12|79:T19 D11|80:T20 D10|81:T19 D12
+82:Bull D16|83:T17 D16|84:T20 D12|85:T15 D20|86:T18 D16|87:T17 D18|88:T20 D14|89:T19 D16
+90:T18 D18|91:T17 D20|92:T20 D16|93:T19 D18|94:T18 D20|95:T19 D19|96:T20 D18|97:T19 D20
+98:T20 D19|99:T19 10 D16|100:T20 D20|101:T20 9 D16|102:T20 10 D16|103:T19 10 D18|104:T18 18 D16|105:T20 13 D16
+106:T20 10 D18|107:T19 18 D16|108:T20 16 D16|109:T20 17 D16|110:T20 18 D16|111:T20 19 D16|112:T20 12 D20|113:T20 13 D20
+114:T20 14 D20|115:T20 15 D20|116:T20 16 D20|117:T20 17 D20|118:T20 18 D20|119:T19 T12 D13|120:T20 20 D20|121:T20 T11 D14
+122:T18 T18 D7|123:T19 T16 D9|124:T20 T16 D8|125:25 T20 D20|126:T19 T19 D6|127:T20 T17 D8|128:T18 T14 D16|129:T19 T16 D12
+130:T20 T20 D5|131:T20 T13 D16|132:Bull Bull D16|133:T20 T19 D8|134:T20 T14 D16|135:Bull T15 D20|136:T20 T20 D8|137:T20 T19 D10
+138:T20 T18 D12|139:T19 T14 D20|140:T20 T20 D10|141:T20 T19 D12|142:T20 T14 D20|143:T20 T17 D16|144:T20 T20 D12|145:T20 T15 D20
+146:T20 T18 D16|147:T20 T17 D18|148:T20 T16 D20|149:T20 T19 D16|150:T20 T18 D18|151:T20 T17 D20|152:T20 T20 D16|153:T20 T19 D18
+154:T20 T18 D20|155:T20 T19 D19|156:T20 T20 D18|157:T20 T19 D20|158:T20 T20 D19|159:-|160:T20 T20 D20|161:T20 T17 Bull
+162:-|163:-|164:T20 T18 Bull|165:-|166:-|167:T20 T19 Bull|168:-|169:-
+170:T20 T20 Bull
+`.trim().split(/[|\n]/).forEach(e => { const [p, r] = e.split(':'); CHART[+p] = r === '-' ? null : r.split(' '); });
+
+// Lopetusehdotus: ensisijaisesti taulukon reitti, jos jäljellä olevat tikat riittävät; muuten paras laskettu reitti.
 function checkout(r, k) {
   if (r < 2 || r > 170 || k < 1) return null;
+  const c = CHART[r];
+  if (c === null) return null;
+  if (c && c.length <= k) return c;
   for (let n = 1; n <= k; n++) { const x = find(r, n); if (x) return x; }
   return null;
 }
@@ -314,17 +398,22 @@ function startGame() {
 function endTurn() {
   const p = S.p[S.cur];
   p.pts += S.ts - p.rem; p.darts += 3;
+  S.lastTurn = { p: S.cur, darts: S.turn };
   S.turn = []; S.cur = 1 - S.cur;
 }
-// Yksi nuoli: v = sektori (0 = ohi, 25 = bull), m = kerroin. Sekä näppäimistö että kamera käyttävät tätä.
-function dart(v, m) {
+let replaying = false;   // true, kun vuoroa lasketaan uudelleen korjauksen jälkeen
+let sel = null;          // korjattavaksi valitun tikan indeksi (editable()-listassa) tai null
+
+// Yksi nuoli: v = sektori (0 = ohi, 25 = bull), m = kerroin, pos = osumakohta taulun koordinaateissa (mm)
+// tai null (näppäimistö). Kamera, kuvan napautus ja näppäimistö käyttävät kaikki tätä.
+function dart(v, m, pos = null) {
   if (!S || S.over) return;
   if (v === 0) m = 1;
   if (v === 25 && m === 3) return;
   hist.push(JSON.stringify(S));
   const p = S.p[S.cur];
-  if (!S.turn.length) S.ts = p.rem;
-  S.turn.push({ v, m }); S.msg = '';
+  if (!S.turn.length) { S.ts = p.rem; S.lastTurn = null; }
+  S.turn.push({ v, m, pos }); S.msg = '';
   const nr = p.rem - v * m;
   if (nr === 0 && m === 2) {
     p.rem = 0; p.pts += S.ts; p.darts += S.turn.length; p.legs++;
@@ -332,6 +421,7 @@ function dart(v, m) {
     else {
       S.msg = p.n + ' voitti legin!';
       S.p.forEach(x => x.rem = S.start);
+      S.lastTurn = { p: S.cur, darts: S.turn };
       S.turn = []; S.starter = 1 - S.starter; S.cur = S.starter;
     }
   } else if (nr <= 1) {
@@ -340,13 +430,46 @@ function dart(v, m) {
     p.rem = nr;
     if (S.turn.length === 3) endTurn();
   }
+  if (replaying) return;
   // Vuoro päättyi (3 tikkaa, yli tai legi voitettu): tunnistus odottaa, että tikat poistetaan taulusta.
   if (!S.turn.length) Detector.setWaiting(true);
-  mult = 1; render();
+  sel = null; mult = 1; render();
+}
+
+// Korjattavat tikat: käynnissä olevan vuoron tikat, tai jos vuoro juuri vaihtui, päättyneen vuoron tikat
+// (kunnes seuraava pelaaja heittää ensimmäisen tikkansa). Niiden lähtötilanteet ovat historian viimeisinä.
+function editable() {
+  if (!S) return { darts: [], prev: false };
+  if (S.turn.length) return { darts: S.turn, prev: false, p: S.cur };
+  if (S.lastTurn && S.lastTurn.darts.length) return { darts: S.lastTurn.darts, prev: true, p: S.lastTurn.p };
+  return { darts: [], prev: false };
+}
+// Korjaa tikka i (nd = {v, m, pos}) tai poista se (nd = null): palataan vuoron alkuun ja lasketaan
+// vuoro uudelleen. Jos korjattu vuoro päättyy aiemmin (yli tai lopetus), loput tikat mitätöityvät.
+function replaceDart(i, nd) {
+  const e = editable(), k = e.darts.length;
+  if (i < 0 || i >= k || hist.length < k) return;
+  if (nd && nd.v === 25 && nd.m === 3) return;
+  const list = e.darts.map(d => ({ ...d }));
+  if (nd) list[i] = nd; else list.splice(i, 1);
+  const base = hist.length - k;
+  S = JSON.parse(hist[base]); hist.length = base;
+  let ended = false;
+  replaying = true;
+  try {
+    for (const d of list) {
+      dart(d.v, d.m, d.pos);
+      if (!S.turn.length || S.over) { ended = true; break; }
+    }
+  } finally { replaying = false; }
+  if (ended) Detector.setWaiting(true);
+  else if (Detector.waiting) Detector.resume();
+  sel = null; mult = 1; det.msg = nd ? `Korjattu: ${lab(nd)}.` : 'Tikka poistettu.';
+  render();
 }
 function undo() {
   if (!hist.length) return;
-  S = JSON.parse(hist.pop()); mult = 1;
+  S = JSON.parse(hist.pop()); mult = 1; sel = null;
   // Kumottiin vuoron viimeinen tikka: vuoro jatkuu, joten tikkojen poistoa ei enää odoteta.
   if (S.turn.length && Detector.waiting) Detector.resume();
   render();
@@ -372,11 +495,24 @@ function render() {
     h += `<div class="pl ${i === S.cur && !S.over ? 'on' : ''}"><div class="n">${esc(p.n)}</div><div class="r num">${p.rem}</div><div class="s">Legit ${p.legs} · Ka ${avg}</div></div>`;
   });
   h += `</div>`;
+  const e = editable();
   if (S.over) h += `<div class="win">${esc(S.msg)}</div>`;
-  else {
-    h += `<div class="co">${co ? 'Lopetus: <b>' + co.join(' · ') + '</b>' : '&nbsp;'}</div><div class="slots">`;
-    for (let i = 0; i < 3; i++) { const d = S.turn[i]; h += `<div class="slot num ${d ? 'f' : ''}">${d ? lab(d) : ''}</div>`; }
-    h += `</div><div class="msg">${esc(S.msg)}</div>`;
+  else h += `<div class="co">${co ? 'Lopetus: <b>' + co.join(' · ') + '</b>' : '&nbsp;'}</div>`;
+  if (!S.over || sel !== null || e.darts.length) {
+    // Nuolipaikat: napauttamalla tikan voi korjata. Päättyneen vuoron tikat näytetään himmeinä.
+    h += e.prev ? `<div class="sub">Edellinen vuoro (${esc(S.p[e.p].n)}): napauta tikkaa korjataksesi</div>` : '';
+    h += `<div class="slots">`;
+    for (let i = 0; i < 3; i++) {
+      const d = e.darts[i];
+      h += `<button class="slot num ${d ? 'f' : ''} ${e.prev ? 'prev' : ''} ${sel === i ? 'edit' : ''}" data-slot="${i}" ${d ? '' : 'disabled'} aria-label="Tikka ${i + 1}${d ? ': ' + lab(d) + ', napauta korjataksesi' : ''}">${d ? lab(d) : ''}</button>`;
+    }
+    h += `</div>`;
+    if (sel !== null && e.darts[sel]) {
+      h += `<div class="edit-bar">Korjaa tikka ${sel + 1} (${lab(e.darts[sel])}): napauta oikeaa kohtaa kuvassa tai valitse alta.
+        <div class="row"><button data-act="del">Poista tikka</button><button data-act="cancel">Peruuta</button></div></div>`;
+    } else h += `<div class="msg">${S.over ? '' : esc(S.msg)}</div>`;
+  }
+  if (!S.over || sel !== null) {
     h += `<div class="mult">` + [['Yksi', 1], ['Tupla', 2], ['Kolmoinen', 3]].map(([t, m]) => `<button class="${mult === m ? 'sel' : ''}" data-m="${m}">${t}</button>`).join('') + `</div><div class="pad">`;
     for (let v = 1; v <= 20; v++) h += `<button class="num" data-v="${v}">${v}</button>`;
     h += `<button class="num" data-v="25" ${mult === 3 ? 'disabled' : ''}>Bull</button><button class="x" data-v="0">Ohi</button></div>`;
@@ -414,17 +550,27 @@ cvCal.addEventListener('pointerdown', e => {
   mark = { x, y, t: performance.now() };
   $('#res').textContent = `${n} = ${p}`;
 });
+// Kuvan napautus: korjaa valittu tikka tai kirjaa uusi tikka napautettuun kohtaan.
 cvGame.addEventListener('pointerdown', e => {
-  if (!Hi || !source() || !S || S.over) return;
+  if (!Hi || !source() || !S) return;
+  if (S.over && sel === null) return;
   const [x, y] = toNorm(cvGame, e);
   mark = { x, y, t: performance.now() };
-  const d = scoreToDart(hitAt(x, y)[0]);
-  dart(d.v, d.m);
+  const pos = ap(Hi, x, y), d = scoreToDart(score(pos[0], pos[1])[0]);
+  if (sel !== null) replaceDart(sel, { v: d.v, m: d.m, pos });
+  else dart(d.v, d.m, pos);
 });
 $('#score').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b || b.disabled) return;
-  if (b.dataset.m) { mult = +b.dataset.m; render(); }
-  else if (b.dataset.v !== undefined) dart(+b.dataset.v, mult);
+  if (b.dataset.slot !== undefined) { const i = +b.dataset.slot; sel = sel === i ? null : i; mult = 1; render(); }
+  else if (b.dataset.act === 'del') replaceDart(sel, null);
+  else if (b.dataset.act === 'cancel') { sel = null; render(); }
+  else if (b.dataset.m) { mult = +b.dataset.m; render(); }
+  else if (b.dataset.v !== undefined) {
+    const v = +b.dataset.v;
+    if (sel !== null) replaceDart(sel, { v, m: v === 0 ? 1 : mult, pos: null });
+    else dart(v, mult);
+  }
 });
 $('#btn-undo').onclick = undo;
 $('#btn-calib').onclick = () => { mark = null; show('calib'); };
@@ -435,6 +581,11 @@ $('#chk-detect').onchange = e => {
   det.on = e.target.checked;
   try { localStorage.setItem(DETECT_KEY, det.on ? '1' : '0'); } catch (err) {}
   Detector.reset(); updateHint();
+};
+$('#chk-diag').checked = det.debug;
+$('#chk-diag').onchange = e => {
+  det.debug = e.target.checked;
+  try { localStorage.setItem('darts-diag', det.debug ? '1' : '0'); } catch (err) {}
 };
 
 /* ================= Käynnistys ================= */

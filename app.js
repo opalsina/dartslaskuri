@@ -283,13 +283,13 @@ function overlay(cv, cx) {
     cx.font = `600 ${13 * k}px sans-serif`;
     const tw = cx.measureText(txt).width;
     cx.fillStyle = 'rgba(0,0,0,.55)'; cx.fillRect(6 * k, 6 * k, tw + 30 * k, 22 * k);
-    cx.fillStyle = track.ok ? '#5fd68a' : '#e0503a';
+    cx.fillStyle = track.ok ? '#5fd68a' : '#FF6B5B';
     cx.beginPath(); cx.arc(16 * k, 17 * k, 4.5 * k, 0, 7); cx.fill();
     cx.fillStyle = '#fff'; cx.fillText(txt, 26 * k, 22 * k);
   }
   if (view === 'calib' && pts.length < 4) {
     pts.forEach(([x, y], i) => {
-      cx.fillStyle = '#e0503a'; cx.beginPath(); cx.arc(x * W, y * H, 8 * k, 0, 7); cx.fill();
+      cx.fillStyle = '#FF6B5B'; cx.beginPath(); cx.arc(x * W, y * H, 8 * k, 0, 7); cx.fill();
       cx.fillStyle = '#fff'; cx.font = `${16 * k}px sans-serif`; cx.fillText(i + 1, x * W + 10 * k, y * H - 10 * k);
     });
   }
@@ -302,9 +302,9 @@ function overlay(cv, cx) {
       if (!d.pos) return;
       const [u, v] = P(d.pos[0], d.pos[1]), on = sel === i;
       cx.globalAlpha = e.prev && !on ? 0.55 : 1;
-      cx.fillStyle = on ? '#e0503a' : '#f3ead6'; cx.strokeStyle = '#000'; cx.lineWidth = 2 * k;
+      cx.fillStyle = on ? '#FF6B5B' : '#F4EDE0'; cx.strokeStyle = '#000'; cx.lineWidth = 2 * k;
       cx.beginPath(); cx.arc(u, v, 8 * k, 0, 7); cx.fill(); cx.stroke();
-      cx.fillStyle = on ? '#fff' : '#0f2a20'; cx.font = `700 ${11 * k}px sans-serif`;
+      cx.fillStyle = on ? '#fff' : '#14213D'; cx.font = `700 ${11 * k}px sans-serif`;
       cx.textAlign = 'center'; cx.textBaseline = 'middle'; cx.fillText(i + 1, u, v + 0.5 * k);
       cx.textAlign = 'start'; cx.textBaseline = 'alphabetic'; cx.globalAlpha = 1;
     });
@@ -313,7 +313,7 @@ function overlay(cv, cx) {
     cx.fillStyle = 'rgba(79,195,247,.8)';
     for (const [x, y] of det.last.pts) { const [u, v] = P(x, y); cx.fillRect(u - 1.5 * k, v - 1.5 * k, 3 * k, 3 * k); }
     const [u, v] = P(det.last.x, det.last.y);
-    cx.strokeStyle = '#e0503a'; cx.lineWidth = 3 * k;
+    cx.strokeStyle = '#FF6B5B'; cx.lineWidth = 3 * k;
     cx.beginPath(); cx.arc(u, v, 9 * k, 0, 7); cx.stroke();
     cx.font = `700 ${16 * k}px sans-serif`; cx.lineWidth = 4 * k; cx.strokeStyle = '#000';
     cx.strokeText(det.last.name, u + 12 * k, v - 10 * k);
@@ -371,7 +371,7 @@ function frame() {
       if (w && (cv.width !== w || cv.height !== h)) { cv.width = w; cv.height = h; }
       if (w) cx.drawImage(src, r[0], r[1], r[2], r[3], 0, 0, cv.width, cv.height);
     } else {
-      cx.fillStyle = '#0f2a20'; cx.fillRect(0, 0, cv.width, cv.height);
+      cx.fillStyle = '#14213D'; cx.fillRect(0, 0, cv.width, cv.height);
     }
     overlay(cv, cx);
   }

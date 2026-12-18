@@ -37,6 +37,11 @@
     <label class="file">Lataa kuva<input type="file" id="file" accept="image/*"></label>
     <button id="btn-recal">Kalibroi uudelleen</button>
   </div>
+  <div class="zoom-row">
+    <label for="zoom">Kameran zoom</label>
+    <select id="zoom"><option value="1">1x</option><option value="2">2x</option><option value="3">3x</option></select>
+  </div>
+  <small id="zoom-info"></small>
   <label class="chk"><input type="checkbox" id="chk-track" checked> Tunnista ja seuraa taulua automaattisesti</label>
   <div id="res" class="num"></div>
   <small>Kalibroinnin jälkeen voit napauttaa kuvaa ja tarkistaa osuman pisteet.</small>

@@ -18,14 +18,15 @@ const Tracker = (() => {
   const wctx = work.getContext('2d', { willReadFrequently: true });
   let data = null, W = 0, H = 0;
 
-  // Kopioi kuvalähde pienennettynä työcanvakseen ja lue pikselit.
-  function grab(src) {
-    const sw = src.videoWidth || src.naturalWidth || src.width, sh = src.videoHeight || src.naturalHeight || src.height;
+  // Kopioi kuvalähteen alue rect = [sx, sy, sw, sh] (oletus: koko kuva) pienennettynä työcanvakseen ja lue pikselit.
+  function grab(src, rect) {
+    const fw = src.videoWidth || src.naturalWidth || src.width, fh = src.videoHeight || src.naturalHeight || src.height;
+    const [sx, sy, sw, sh] = rect || [0, 0, fw, fh];
     if (!sw || !sh) return false;
     const s = Math.min(1, 960 / Math.max(sw, sh));
     W = Math.round(sw * s); H = Math.round(sh * s);
     if (work.width !== W || work.height !== H) { work.width = W; work.height = H; }
-    wctx.drawImage(src, 0, 0, W, H);
+    wctx.drawImage(src, sx, sy, sw, sh, 0, 0, W, H);
     data = wctx.getImageData(0, 0, W, H).data;
     return true;
   }

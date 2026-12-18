@@ -1,4 +1,4 @@
-'use strict';
+﻿'use strict';
 /*
   Nuolen tunnistus erotuskuvasta (ilman kirjastoja).
 
@@ -16,7 +16,8 @@
 */
 const Detector = (() => {
   const MM = 1.5, RAD = 225, N = Math.round(2 * RAD / MM);   // 300 × 300 pikseliä, säde 225 mm
-  const T = 70;                  // pikselin muutosraja (RGB-erojen summa)
+  const T_HI = 70;               // pikselin muutosraja (RGB-erojen summa)
+  const T_LO = 45;               // matalampi raja ohuen kärjen etsintään jo löydetyn nuolen vierestä
   const MOTION = 30;             // näin monta muuttunutta pikseliä peräkkäisissä kehyksissä = liikettä
   const STILL = 3;               // näin monta liikkumatonta kehystä ennen vertailua
   const MIN_AREA = 40;           // pienin nuoli (pikseleinä, 1 px = 2,25 mm²)
@@ -28,7 +29,8 @@ const Detector = (() => {
   for (let i = 0; i < N; i++) { BX[i] = -RAD + (i + 0.5) * MM; BY[i] = BX[i]; }
   for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) inside[j * N + i] = Math.hypot(BX[i], BY[j]) <= RAD ? 1 : 0;
 
-  let ref = null, base = null, prev = null, still = 0, waiting = false;
+  let ref = null, base = null, prev = null, still = 0, waiting = false, zoom = 1;
+  const old = new Uint8Array(N * N); let nDarts = 0;   // vuoron aiempien nuolten alueet ja määrä
   // Diagnostiikka: viimeisimmät luvut ja muutosmaski (näytetään pelinäkymässä, jos valittu)
   const stats = { motion: 0, still: 0, area: 0, last: '', mask: null };
 
@@ -58,7 +60,7 @@ const Detector = (() => {
   // Muutosmaski a vs b. Kirkkausero (esim. automaattivalotus) tasataan koko kuvan keskiarvolla.
   // Pikseli on muuttunut vain, jos se eroaa KAIKISTA b:n 3×3-naapuruston pikseleistä: näin seurannan
   // pieni värinä (alle 1 pikseli) ei näy taulun terävissä reunoissa muutoksena.
-  function diff(a, b) {
+  function diff(a, b, T = T_HI) {
     let sa = 0, sb = 0;
     for (let idx = 0; idx < N * N; idx += 7) {
       if (!a.ok[idx] || !b.ok[idx]) continue;
@@ -94,9 +96,9 @@ const Detector = (() => {
   }
   const open = m => morph(morph(m, true), false);
 
-  // Yhtenäiset alueet (4-naapurusto). Palauttaa suurimman alueen pikseli-indeksit.
-  function largest(m) {
-    const seen = new Uint8Array(N * N); let best = [];
+  // Yhtenäiset alueet (4-naapurusto), joissa vähintään minSize pikseliä. Palauttaa pikseli-indeksilistat.
+  function components(m, minSize) {
+    const seen = new Uint8Array(N * N), out = [];
     for (let s = 0; s < N * N; s++) {
       if (!m[s] || seen[s]) continue;
       const comp = [], stack = [s]; seen[s] = 1;
@@ -107,9 +109,19 @@ const Detector = (() => {
           if (q >= 0 && m[q] && !seen[q]) { seen[q] = 1; stack.push(q); }
         }
       }
-      if (comp.length > best.length) best = comp;
+      if (comp.length >= minSize) out.push(comp);
     }
-    return best;
+    return out;
+  }
+  // Merkitse alue (laajennettuna r pikseliä) maskiin.
+  function paint(mask, comp, r) {
+    for (const p of comp) {
+      const i = p % N, j = (p - i) / N;
+      for (let dj = -r; dj <= r; dj++) for (let di = -r; di <= r; di++) {
+        const ii = i + di, jj = j + dj;
+        if (ii >= 0 && jj >= 0 && ii < N && jj < N) mask[jj * N + ii] = 1;
+      }
+    }
   }
 
   // Kasvata avauksella siistitty alue takaisin raakamaskiin (enintään `depth` pikseliä), jotta ohut kärki,
@@ -135,7 +147,8 @@ const Detector = (() => {
 
   // Kameran kohta taulun tasossa (mm): homografian hajotelma H = K [r1 r2 t], polttoväli oletettu.
   function cameraFoot(Hb) {
-    const { W, H } = Tracker.frame(), f = 0.8 * Math.max(W, H), cx = W / 2, cy = H / 2;
+    // Polttoväli: tyypillinen puhelimen pääkamera (~0,8 × kuvan leveys) kerrottuna zoomilla.
+    const { W, H } = Tracker.frame(), f = 0.8 * Math.max(W, H) * zoom, cx = W / 2, cy = H / 2;
     const r0 = [Hb[0] * W, Hb[1] * W, Hb[2] * W], r1 = [Hb[3] * H, Hb[4] * H, Hb[5] * H], r2 = [Hb[6], Hb[7], Hb[8]];
     const B = [0, 1, 2].map(c => [(r0[c] - cx * r2[c]) / f, (r1[c] - cy * r2[c]) / f, r2[c]]);  // sarakkeet b1, b2, b3
     const norm = v => Math.hypot(v[0], v[1], v[2]), dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -165,8 +178,13 @@ const Detector = (() => {
   /**
    * Käsittele viimeksi kaapattu kehys (Tracker.grab) homografialla Hb. Palauttaa tapahtuman tai null:
    *  { type: 'dart', x, y, area, pts }  uusi nuoli, kärki taulun koordinaateissa (mm)
-   *  { type: 'clear' }                  odotustilassa: taulu on taas kuin vuoron alussa (tikat poistettu)
+   *  { type: 'clear', midTurn }         taulu on taas kuin vuoron alussa (tikat poistettu); midTurn = ei
+   *                                     odotustilassa, eli tikat vedettiin pois ennen kuin vuoro päättyi
    *  { type: 'scene', area }            iso muutos (käsi, valaistus); vertailukuva päivitettiin
+   *
+   * Useampi nuoli taulussa: vuoron aiempien nuolten alueet muistetaan (old). Muutos, joka on pääosin
+   * vanhan nuolen kohdalla (uusi nuoli tönäisi sitä), ei ole uusi nuoli. Muutos, jossa taulu näyttää taas
+   * vuoron alun kuvalta (nuoli putosi tai vedettiin pois), ei myöskään ole uusi nuoli.
    */
   function tick(Hb) {
     const cur = rectify(Hb);
@@ -177,32 +195,53 @@ const Detector = (() => {
     prev = cur;
     if (motion > MOTION) { still = 0; stats.still = 0; return null; }
     still++; stats.still = still;
-    if (!ref) { if (still >= STILL) { ref = cur; if (!base) base = cur; } return null; }
+    if (!ref) { if (still >= STILL) { ref = cur; if (!base) setBase(cur); } return null; }
     if (still < STILL) return null;
 
     if (waiting) {
       const cm = open(diff(cur, base)), ca = count(cm);
       stats.area = ca; stats.mask = cm;
-      if (ca < CLEAR_AREA) { waiting = false; ref = base = cur; stats.last = 'tikat poistettu'; return { type: 'clear' }; }
+      if (ca < CLEAR_AREA) { waiting = false; ref = cur; setBase(cur); stats.last = 'tikat poistettu'; return { type: 'clear', midTurn: false }; }
       ref = cur;
       return null;
     }
-    const raw = diff(cur, ref), m = open(raw), area = count(m);
+    const ref0 = ref, raw = diff(cur, ref), m = open(raw), area = count(m);
     stats.area = area; stats.mask = raw;
     // Ei uutta nuolta: vertailukuvaksi aina tuorein vakaa kuva (seuraa valaistusta ja kameran pientä liikettä).
     if (area < MIN_AREA) { ref = cur; return null; }
+    // Vuoron tikat vedettiin pois (tai putosivat) ennen kuin vuoro päättyi: taulu on taas kuin vuoron alussa.
+    const baseRaw = diff(cur, base);
+    if (nDarts > 0 && count(open(baseRaw)) < CLEAR_AREA) {
+      ref = cur; setBase(cur); stats.last = 'tikat poistettu kesken vuoron';
+      return { type: 'clear', midTurn: true };
+    }
     ref = cur;
     if (area > MAX_AREA) { stats.last = 'iso muutos ' + area; return { type: 'scene', area }; }
-    const comp = largest(m);
-    if (comp.length < MIN_AREA) { stats.last = 'hajanainen muutos ' + area; return null; }
-    stats.last = 'nuoli ' + comp.length;
-    const [x, y] = findTip(grow(comp, raw), cameraFoot(Hb));
-    const pts = [];
-    for (let k = 0; k < comp.length; k += Math.max(1, Math.floor(comp.length / 300))) {
-      const p = comp[k], i = p % N; pts.push([BX[i], BY[(p - i) / N]]);
+    // Ehdokkaat: muutosalueet, jotka eivät ole pääosin vanhan nuolen kohdalla eivätkä katoamisia.
+    let best = null, why = 'hajanainen muutos ' + area;
+    for (const c of components(m, MIN_AREA)) {
+      let onOld = 0, gone = 0;
+      for (const p of c) { onOld += old[p]; if (!baseRaw[p]) gone++; }
+      if (onOld > 0.5 * c.length) { why = 'vanha nuoli liikkui'; continue; }
+      if (gone > 0.6 * c.length) { why = 'nuoli poistui'; continue; }
+      if (!best || c.length > best.length) best = c;
     }
-    return { type: 'dart', x, y, area: comp.length, pts };
+    if (!best) { stats.last = why; return null; }
+    // Kärki etsitään vain uuden nuolen pikseleistä (ei vanhan nuolen kohdalta, jos alueet koskettavat).
+    // Ohut kärki voi erottua taustasta heikosti (esim. hopeinen kärki beigellä): kasvatetaan aluetta
+    // matalammalla kynnyksellä, mutta vain löydetyn nuolen vierestä.
+    const tipPix = grow(best, diff(cur, ref0, T_LO)).filter(p => !old[p]);
+    const [x, y] = findTip(tipPix.length >= 3 ? tipPix : best, cameraFoot(Hb));
+    paint(old, best, 2); nDarts++;
+    stats.last = 'nuoli ' + best.length;
+    const pts = [];
+    for (let k = 0; k < best.length; k += Math.max(1, Math.floor(best.length / 300))) {
+      const p = best[k], i = p % N; pts.push([BX[i], BY[(p - i) / N]]);
+    }
+    return { type: 'dart', x, y, area: best.length, pts };
   }
+  // Uuden vuoron alku: tyhjän taulun kuva ja vuoron nuolten muisti nollataan.
+  function setBase(img) { base = img; old.fill(0); nDarts = 0; }
 
   return {
     tick,
@@ -210,13 +249,15 @@ const Detector = (() => {
     // ei riipu kameran paikasta.
     reset() { ref = prev = null; still = 0; },
     // Kaikki alusta (uusi peli tai uusi kalibrointi).
-    fullReset() { ref = base = prev = null; still = 0; waiting = false; },
+    fullReset() { ref = prev = null; setBase(null); still = 0; waiting = false; },
     // Vuoro päättyi: älä raportoi nuolia ennen kuin tikat on poistettu.
     setWaiting(w) { waiting = w; },
     // Jatka samaa vuoroa (Kumoa): nykyinen kuva on vertailukuva, vuoron alun kuva säilyy.
     resume() { waiting = false; if (prev) ref = prev; },
     // Käyttäjä kuittasi tikat poistetuiksi: nykyinen kuva on uuden vuoron alku.
-    markCleared() { waiting = false; if (prev) ref = base = prev; },
+    markCleared() { waiting = false; if (prev) { ref = prev; setBase(prev); } },
+    // Kameran zoom (vaikuttaa polttovälin arvioon kärjen päättelyssä).
+    setZoom(z) { zoom = z || 1; },
     get waiting() { return waiting; },
     stats, N, MIN_AREA, MOTION, STILL,
   };

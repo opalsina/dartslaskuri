@@ -75,14 +75,49 @@ function source() {
   if (useVid && vid.readyState >= 2) return vid;
   return img;
 }
+
+// Zoom: ensisijaisesti kameran oma zoom (Android Chrome), muuten kuvan keskiosan rajaus ohjelmallisesti.
+const ZOOM_KEY = 'darts-zoom';
+const cam = { zoom: +(localStorage.getItem(ZOOM_KEY) || 2), hw: 1, digital: 1 };
+
+async function applyZoom() {
+  cam.hw = 1; cam.digital = cam.zoom;
+  const vt = vid.srcObject && vid.srcObject.getVideoTracks()[0];
+  const caps = vt && vt.getCapabilities ? vt.getCapabilities() : {};
+  if (caps.zoom) {
+    const z = Math.min(Math.max(cam.zoom, caps.zoom.min || 1), caps.zoom.max || 1);
+    try { await vt.applyConstraints({ advanced: [{ zoom: z }] }); cam.hw = z; cam.digital = Math.max(1, cam.zoom / z); }
+    catch (e) { cam.hw = 1; cam.digital = cam.zoom; }
+  }
+  if (cam.digital < 1.01) cam.digital = 1;
+  Detector.setZoom(cam.zoom);
+  zoomInfo();
+}
+function zoomInfo() {
+  const el = $('#zoom-info'); if (!el) return;
+  el.textContent = !useVid ? '' : cam.zoom === 1 ? 'Ei zoomia.'
+    : cam.digital === 1 ? `Kameran oma zoom ${cam.hw}x.`
+    : cam.hw > 1 ? `Kameran zoom ${cam.hw}x + rajaus ${cam.digital.toFixed(1)}x.`
+    : `Kamera ei tue zoomia: kuvan keskiosa rajataan (${cam.zoom}x).`;
+}
+// Käytettävä alue kuvalähteestä [sx, sy, sw, sh]: kameran kuvasta keskiosa ohjelmallisen zoomin mukaan.
+function cropRect(src) {
+  const w = src.videoWidth || src.naturalWidth || src.width, h = src.videoHeight || src.naturalHeight || src.height;
+  if (src !== vid || cam.digital <= 1) return [0, 0, w, h];
+  const cw = w / cam.digital, ch = h / cam.digital;
+  return [(w - cw) / 2, (h - ch) / 2, cw, ch];
+}
+
 async function startCamera() {
   if (useVid) return true;
   try {
+    // Suurempi resoluutio, jotta ohjelmallinen zoom (rajaus) ei heikennä tarkkuutta liikaa.
     const s = await navigator.mediaDevices.getUserMedia({
-      video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false
+      video: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false
     });
     vid.srcObject = s; await vid.play();
     img = null; useVid = true; camErr = false;
+    await applyZoom();
     return true;
   } catch (err) {
     camErr = true;
@@ -139,7 +174,7 @@ function visionStep() {
   const now = performance.now();
   if (now - track.last < 100) return;          // noin 10 kertaa sekunnissa
   track.last = now;
-  if (!Tracker.grab(src)) return;
+  if (!Tracker.grab(src, cropRect(src))) return;
   if (track.on) {
     const wasOk = track.ok, r = Tracker.refine(Hb);
     if (r) {
@@ -161,11 +196,23 @@ function visionStep() {
 }
 
 function onDetect(ev, now) {
-  if (ev.type === 'clear') { det.msg = 'Tikat poistettu. Heitä!'; updateHint(); return; }
+  if (ev.type === 'clear') {
+    if (ev.midTurn && S && !S.over && S.turn.length) {
+      // Tikat vedettiin pois ennen kolmatta kirjattua tikkaa (esim. yksi meni ohi taulun tai putosi):
+      // puuttuvat kirjataan ohiksi ja vuoro vaihtuu. Taulu on jo tyhjä, joten poistoa ei odoteta.
+      const n = 3 - S.turn.length;
+      while (S.turn.length && !S.over) dart(0, 1);
+      Detector.setWaiting(false);
+      det.msg = `Tikat poistettu: ${n} puuttuvaa tikkaa kirjattiin ohiksi. Korjaa tarvittaessa nuolipaikoista.`;
+      render();
+      return;
+    }
+    det.msg = 'Tikat poistettu. Heitä!'; updateHint(); return;
+  }
   if (ev.type !== 'dart') return;
   const [name] = score(ev.x, ev.y), d = scoreToDart(name);
   det.last = { x: ev.x, y: ev.y, name, pts: ev.pts, t: now };
-  det.msg = `Tunnistettu: ${name}. Väärin? Napauta tikkaa nuolipaikoissa ja korjaa.`;
+  det.msg = `Tunnistettu: ${name}.`;
   sel = null;
   dart(d.v, d.m, [ev.x, ev.y]);
 }
@@ -318,9 +365,11 @@ function frame() {
     visionStep();
     const cx = cv.getContext('2d'), src = source();
     if (src) {
-      const w = src.videoWidth || src.naturalWidth, h = src.videoHeight || src.naturalHeight;
+      // Näytettävä canvas enintään 1280 px leveä (riittää näytölle ja säästää puhelimen tehoa).
+      const r = cropRect(src), s = Math.min(1, 1280 / Math.max(r[2], r[3]));
+      const w = Math.round(r[2] * s), h = Math.round(r[3] * s);
       if (w && (cv.width !== w || cv.height !== h)) { cv.width = w; cv.height = h; }
-      cx.drawImage(src, 0, 0, cv.width, cv.height);
+      if (w) cx.drawImage(src, r[0], r[1], r[2], r[3], 0, 0, cv.width, cv.height);
     } else {
       cx.fillStyle = '#0f2a20'; cx.fillRect(0, 0, cv.width, cv.height);
     }
@@ -508,9 +557,12 @@ function render() {
     }
     h += `</div>`;
     if (sel !== null && e.darts[sel]) {
-      h += `<div class="edit-bar">Korjaa tikka ${sel + 1} (${lab(e.darts[sel])}): napauta oikeaa kohtaa kuvassa tai valitse alta.
+      h += `<div class="edit-bar"><b>Korjaa ${sel + 1}. tikka (${lab(e.darts[sel])})</b>: valitse oikea arvo näppäimistöltä
+        (tarvittaessa ensin Tupla tai Kolmoinen). Voit myös napauttaa oikeaa kohtaa kuvassa.
         <div class="row"><button data-act="del">Poista tikka</button><button data-act="cancel">Peruuta</button></div></div>`;
-    } else h += `<div class="msg">${S.over ? '' : esc(S.msg)}</div>`;
+    } else if (S.msg && !S.over) h += `<div class="msg">${esc(S.msg)}</div>`;
+    else if (e.darts.length) h += `<div class="fix-hint">Väärä arvo? Napauta tikkaa yllä (vasen = 1., keski = 2., oikea = 3.) ja valitse oikea arvo näppäimistöltä.</div>`;
+    else h += `<div class="msg"></div>`;
   }
   if (!S.over || sel !== null) {
     h += `<div class="mult">` + [['Yksi', 1], ['Tupla', 2], ['Kolmoinen', 3]].map(([t, m]) => `<button class="${mult === m ? 'sel' : ''}" data-m="${m}">${t}</button>`).join('') + `</div><div class="pad">`;
@@ -528,6 +580,15 @@ $('#btn-start').onclick = () => {
 };
 $('#btn-cam').onclick = () => startCamera().then(calibStatus);
 $('#btn-recal').onclick = resetCalibration;
+$('#zoom').value = String(cam.zoom);
+$('#zoom').onchange = async e => {
+  cam.zoom = +e.target.value;
+  try { localStorage.setItem(ZOOM_KEY, String(cam.zoom)); } catch (err) {}
+  // Kuvan mittakaava muuttuu, joten vanha kalibrointi ei enää päde.
+  resetCalibration();
+  if (useVid) await applyZoom();
+  calibStatus();
+};
 $('#chk-track').checked = track.on;
 $('#chk-track').onchange = e => {
   track.on = e.target.checked; track.ok = false; track.inliers = [];
@@ -538,7 +599,7 @@ $('#btn-to-game').onclick = () => show('game');
 $('#file').onchange = e => {
   const f = e.target.files[0]; if (!f) return;
   const im = new Image();
-  im.onload = () => { stopCamera(); img = im; calibStatus(); };
+  im.onload = () => { stopCamera(); img = im; Detector.setZoom(1); zoomInfo(); calibStatus(); };
   im.src = URL.createObjectURL(f);
 };
 

@@ -20,6 +20,9 @@ button:disabled{opacity:.3}
 .row>*{flex:1}
 label{display:block;margin:10px 0 4px;color:var(--mute)}
 .file{display:block;margin:0;color:var(--ink)}
+.zoom-row{display:flex;align-items:center;gap:10px}
+.zoom-row label{margin:0;color:var(--ink);flex:1}
+.zoom-row select{width:auto;padding:8px 12px}
 .chk{display:flex;align-items:center;gap:10px;color:var(--ink);margin:4px 0 8px}
 .chk input{width:22px;height:22px;margin:0;accent-color:var(--red)}
 input,select{width:100%;padding:12px;border-radius:10px;border:2px solid var(--line);background:var(--panel);color:var(--ink);font:inherit}
@@ -54,6 +57,7 @@ button.slot:disabled{opacity:1;cursor:default}
 .slot.edit{border-color:var(--red);background:var(--panel);opacity:1}
 .edit-bar{background:var(--panel);border:2px solid var(--red);border-radius:12px;padding:8px 10px;margin:6px 0;text-align:center;font-size:15px}
 .edit-bar .row{margin:8px 0 0}
+.fix-hint{min-height:24px;text-align:center;color:var(--mute);font-size:13px;margin:2px 0 4px}
 .msg{min-height:24px;text-align:center;color:var(--red);font-weight:600}
 .mult{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:6px 0}
 .mult button{padding:10px 0}

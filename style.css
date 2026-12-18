@@ -26,6 +26,12 @@ label{display:block;margin:10px 0 4px;color:var(--mute)}
 .chk{display:flex;align-items:center;gap:10px;color:var(--ink);margin:4px 0 8px}
 .chk input{width:22px;height:22px;margin:0;accent-color:var(--accent)}
 input,select{width:100%;padding:12px;border-radius:10px;border:2px solid var(--line);background:var(--panel);color:var(--ink);font:inherit}
+/* Pelaajalista aloitusnäkymässä */
+.prow{display:flex;align-items:center;gap:8px;margin-bottom:8px}
+.pnum{width:22px;text-align:center;color:var(--mute);font-size:18px}
+.prow input{flex:1}
+.prow .del{width:48px;height:48px;padding:0;font-size:24px;line-height:1;flex:none}
+.add{width:100%;border-style:dashed}
 .go{width:100%;margin-top:18px;background:var(--accent);border-color:var(--accent);color:var(--on);font-size:18px;padding:14px}
 
 /* Kamerakuva */
@@ -46,6 +52,13 @@ input,select{width:100%;padding:12px;border-radius:10px;border:2px solid var(--l
 .pl.on .n{color:var(--ink);font-weight:600}
 .pl .r{font-size:52px;line-height:1.05;font-weight:700}
 .pl .s{color:var(--mute);font-size:14px}
+/* Useampi pelaaja: pienemmät kortit */
+.players.c3,.players.c4{gap:6px}
+.players.c3 .pl,.players.c4 .pl{padding:6px 4px;border-radius:10px}
+.players.c3 .pl .n,.players.c4 .pl .n{font-size:13px}
+.players.c3 .pl .r{font-size:34px}
+.players.c4 .pl .r{font-size:28px}
+.players.c3 .pl .s,.players.c4 .pl .s{font-size:11px;white-space:nowrap}
 .co{min-height:26px;margin:8px 0 2px;text-align:center;font-size:18px}
 .co b{color:var(--accent)}
 .slots{display:flex;gap:8px;justify-content:center;margin:6px 0}

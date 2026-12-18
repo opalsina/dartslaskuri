@@ -438,9 +438,47 @@ function checkout(r, k) {
 }
 const lab = d => d.v === 0 ? 'Ohi' : d.m === 1 ? '' + d.v : d.m === 2 ? (d.v === 25 ? 'Bull' : 'D' + d.v) : 'T' + d.v;
 
+/* ---------- Pelaajalista (aloitusnäkymä) ---------- */
+const MAX_PLAYERS = 8, NAMES_KEY = 'darts-pelaajat';
+let names = (() => {
+  try {
+    const a = JSON.parse(localStorage.getItem(NAMES_KEY));
+    if (Array.isArray(a) && a.length >= 1 && a.length <= MAX_PLAYERS) return a.map(String);
+  } catch (e) {}
+  return ['Pelaaja 1', 'Pelaaja 2'];
+})();
+function renderPlayers() {
+  const box = $('#plist');
+  box.innerHTML = '';
+  names.forEach((n, i) => {
+    const row = document.createElement('div'); row.className = 'prow';
+    const num = document.createElement('span'); num.className = 'pnum num'; num.textContent = i + 1;
+    const inp = document.createElement('input');
+    inp.id = 'pn' + i; inp.value = n; inp.maxLength = 20; inp.setAttribute('aria-label', `Pelaaja ${i + 1}, nimi`);
+    inp.oninput = () => { names[i] = inp.value; };
+    const del = document.createElement('button');
+    del.className = 'del'; del.textContent = '×'; del.setAttribute('aria-label', `Poista pelaaja ${i + 1}`);
+    del.hidden = names.length <= 1;
+    del.onclick = () => { names.splice(i, 1); renderPlayers(); };
+    row.append(num, inp, del); box.append(row);
+  });
+  const add = $('#btn-add'), full = names.length >= MAX_PLAYERS;
+  add.disabled = full;
+  add.textContent = full ? `Enintään ${MAX_PLAYERS} pelaajaa` : '+ Lisää pelaaja';
+}
+function addPlayer() {
+  if (names.length >= MAX_PLAYERS) return;
+  let k = names.length + 1;
+  while (names.includes('Pelaaja ' + k)) k++;
+  names.push('Pelaaja ' + k);
+  renderPlayers();
+  const inp = $('#pn' + (names.length - 1)); inp.focus(); inp.select();
+}
+
 function startGame() {
-  const sc = +$('#sc').value, mk = n => ({ n: n.trim() || 'Pelaaja', rem: sc, legs: 0, pts: 0, darts: 0 });
-  S = { start: sc, legs: +$('#lg').value, p: [mk($('#a').value), mk($('#b').value)], cur: 0, starter: 0, turn: [], ts: sc, msg: '', over: false };
+  const sc = +$('#sc').value, mk = (n, i) => ({ n: n.trim() || 'Pelaaja ' + (i + 1), rem: sc, legs: 0, pts: 0, darts: 0 });
+  try { localStorage.setItem(NAMES_KEY, JSON.stringify(names)); } catch (e) {}
+  S = { start: sc, legs: +$('#lg').value, p: names.map(mk), cur: 0, starter: 0, turn: [], ts: sc, msg: '', over: false };
   hist = []; mult = 1;
   Detector.fullReset(); det.last = null; det.msg = '';
 }
@@ -448,7 +486,7 @@ function endTurn() {
   const p = S.p[S.cur];
   p.pts += S.ts - p.rem; p.darts += 3;
   S.lastTurn = { p: S.cur, darts: S.turn };
-  S.turn = []; S.cur = 1 - S.cur;
+  S.turn = []; S.cur = (S.cur + 1) % S.p.length;   // vuoro kiertää pelaajajärjestyksessä
 }
 let replaying = false;   // true, kun vuoroa lasketaan uudelleen korjauksen jälkeen
 let sel = null;          // korjattavaksi valitun tikan indeksi (editable()-listassa) tai null
@@ -471,7 +509,7 @@ function dart(v, m, pos = null) {
       S.msg = p.n + ' voitti legin!';
       S.p.forEach(x => x.rem = S.start);
       S.lastTurn = { p: S.cur, darts: S.turn };
-      S.turn = []; S.starter = 1 - S.starter; S.cur = S.starter;
+      S.turn = []; S.starter = (S.starter + 1) % S.p.length; S.cur = S.starter;   // aloittaja vaihtuu legeittäin
     }
   } else if (nr <= 1) {
     p.rem = S.ts; S.msg = 'Yli! Pisteet palautuvat, vuoro vaihtuu.'; endTurn();
@@ -538,10 +576,12 @@ function render() {
   updateHint();
   const cur = S.p[S.cur], left = 3 - S.turn.length;
   const co = S.over ? null : checkout(cur.rem, left);
-  let h = `<div class="sub">${S.start} · ensin ${S.legs} leg${S.legs > 1 ? 'iä' : 'iin'}</div><div class="players">`;
+  // Pistekorttien ruudukko pelaajamäärän mukaan: 1–3 rinnakkain, 4 = 2×2, 5–6 = 3 sarakkeessa, 7–8 = 4 sarakkeessa.
+  const np = S.p.length, cols = np <= 3 ? np : np === 4 ? 2 : np <= 6 ? 3 : 4;
+  let h = `<div class="sub">${S.start} · ensin ${S.legs} leg${S.legs > 1 ? 'iä' : 'iin'}</div><div class="players c${cols}" style="grid-template-columns:repeat(${cols},1fr)">`;
   S.p.forEach((p, i) => {
     const avg = p.darts ? (p.pts / p.darts * 3).toFixed(1) : '–';
-    h += `<div class="pl ${i === S.cur && !S.over ? 'on' : ''}"><div class="n">${esc(p.n)}</div><div class="r num">${p.rem}</div><div class="s">Legit ${p.legs} · Ka ${avg}</div></div>`;
+    h += `<div class="pl ${i === S.cur && !S.over ? 'on' : ''}"><div class="n">${esc(p.n)}</div><div class="r num">${p.rem}</div><div class="s">${cols >= 3 ? `L ${p.legs} · ${avg}` : `Legit ${p.legs} · Ka ${avg}`}</div></div>`;
   });
   h += `</div>`;
   const e = editable();
@@ -651,6 +691,8 @@ $('#chk-diag').onchange = e => {
 
 /* ================= Käynnistys ================= */
 loadCalibration();
+renderPlayers();
+$('#btn-add').onclick = addPlayer;
 show('setup');
 frame();
 

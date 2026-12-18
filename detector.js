@@ -8,7 +8,9 @@
      Vertailukuva päivitetään jokaisen tapahtuman jälkeen, joten taulussa jo olevat nuolet eivät häiritse.
   3. Kärki: kamera kuvaa sivusta, joten taulun pinnasta koholla oleva runko ja siivet näkyvät suoristetussa
      kuvassa venyneinä poispäin kameran kohdasta. Kärki on alueen se pää, joka on lähimpänä kameran kohtaa
-     (kameran paikka lasketaan homografiasta oletetulla polttovälillä).
+     (kameran paikka lasketaan homografiasta oletetulla polttovälillä). Jos runko ei erotu taustasta (tumma
+     runko mustalla), kuljetaan tikan linjaa kameran kohtaa kohti: tummalla alustalla tikka voi olla piilossa,
+     vaalealla tai värikkäällä se näkyisi. Näkyvissä vain sulka -> kärki on linjan tummalla välillä (poissulku).
   4. Odotustila (vuoro päättynyt): nuolia ei raportoida, vaan odotetaan, että taulu näyttää taas samalta kuin
      vuoron alussa (tikat poistettu).
 
@@ -175,6 +177,106 @@ const Detector = (() => {
     return [F[0] + M[0] / l * d, F[1] + M[1] / l * d];
   }
 
+  const toXY = p => { const i = p % N; return [BX[i], BY[(p - i) / N]]; };
+  const pix = (x, y) => {
+    const i = Math.floor((x + RAD) / MM), j = Math.floor((y + RAD) / MM);
+    return i >= 0 && j >= 0 && i < N && j < N ? j * N + i : -1;
+  };
+
+  // Kärjen haku tikan linjaa pitkin. Taulun pinnasta koholla olevat osat näkyvät suoristetussa kuvassa
+  // poispäin kameran kohdasta F, joten kärki on näkyvän alueen F:n puoleisesta päästä F:ää kohti.
+  // Runko voi erottua taustasta huonosti (tumma runko mustalla), joten kuljetaan linjaa F:ää kohti:
+  //  - muuttuneet pikselit linjan lähellä = tikka näkyy, jäljen pää siirtyy eteenpäin
+  //  - tumma alusta ilman muutosta = tikka voi olla piilossa, jatketaan
+  //  - vaalea tai värikäs alusta ilman muutosta (vaalea sektori, tripla- tai tuplarengas) = tikka näkyisi
+  //    siinä, joten kärki ei ole täällä: lopetetaan (poissulku)
+  // Jos jäljen pään jälkeen tulee tumma väli, jossa tikkaa ei näy, kärki on välillä piilossa: kärjeksi
+  // välin keskikohta (koko väli on samaa mustaa aluetta, joten pistemäärä on oikea).
+  function traceTip(vis, best, lo, F, refImg, curImg) {
+    const P = findTip(vis, F);
+    if (!F) return P;
+    const R = refImg.px, maxc = idx => Math.max(R[idx * 3], R[idx * 3 + 1], R[idx * 3 + 2]);
+    // Tumman rajana 40 % vaaleimpien pintojen kirkkaudesta (sopeutuu valaistukseen).
+    const hist = new Uint32Array(256); let tot = 0;
+    for (let idx = 0; idx < N * N; idx += 3) if (refImg.ok[idx]) { hist[maxc(idx)]++; tot++; }
+    let acc = 0, p90 = 255;
+    for (let v = 0; v < 256; v++) { acc += hist[v]; if (acc >= 0.9 * tot) { p90 = v; break; } }
+    const darkT = 0.4 * p90;
+    const dark = idx => maxc(idx) < darkT;
+    // Tikan näkyvän osan (lähinnä sulan) keskiväri: samanvärinen alusta voi myös kätkeä tikan.
+    const dc = [0, 0, 0];
+    for (const p of best) for (let k = 0; k < 3; k++) dc[k] += curImg.px[p * 3 + k] / best.length;
+    const hide = idx => dark(idx) || Math.abs(R[idx * 3] - dc[0]) + Math.abs(R[idx * 3 + 1] - dc[1]) + Math.abs(R[idx * 3 + 2] - dc[2]) < 75;
+    // Linjan suunta: kohti F:ää, tai sulan venymän suunta, jos alue on selvästi pitkulainen (tikan kallistus).
+    let cx = 0, cy = 0;
+    for (const p of best) { const [x, y] = toXY(p); cx += x; cy += y; }
+    cx /= best.length; cy /= best.length;
+    let ux = F[0] - cx, uy = F[1] - cy; const L = Math.hypot(ux, uy);
+    if (L < 30) return P;
+    ux /= L; uy /= L;
+    let sxx = 0, sxy = 0, syy = 0;
+    for (const p of best) { const [x, y] = toXY(p), dx = x - cx, dy = y - cy; sxx += dx * dx; sxy += dx * dy; syy += dy * dy; }
+    const tr = sxx + syy, det = sxx * syy - sxy * sxy, l1 = tr / 2 + Math.sqrt(Math.max(0, tr * tr / 4 - det)), l2 = tr - l1;
+    // (ei, jos alue leikkautuu suoristetun kuvan reunaan: leikattu pala ei kerro suuntaa)
+    const clipped = best.some(p => { const [x, y] = toXY(p); return Math.hypot(x, y) > RAD - 4; });
+    if (!clipped && l1 > 4 * Math.max(l2, 1e-6)) {          // pituus/leveys > 2
+      let ex = sxy, ey = l1 - sxx;
+      if (Math.hypot(ex, ey) < 1e-9) { ex = l1 - syy; ey = sxy; }
+      const el = Math.hypot(ex, ey); ex /= el; ey /= el;
+      if (ex * ux + ey * uy < 0) { ex = -ex; ey = -ey; }
+      if (ex * ux + ey * uy > Math.cos(35 * Math.PI / 180)) { ux = ex; uy = ey; }
+    }
+    // Linja kulkee alueen keskipisteen kautta (sulka ja runko ovat tikan akselilla) alkaen jäljen pään P
+    // kohdalta; sivusuuntainen siirtymä (off) tarkentuu, kun tikkaa löytyy.
+    const sP = (P[0] - cx) * ux + (P[1] - cy) * uy, O = clipped ? P : [cx + sP * ux, cy + sP * uy];
+    const SMAX = Math.min(Math.hypot(F[0] - O[0], F[1] - O[1]) - 5, 200), nb = Math.ceil(SMAX / MM) + 2;
+    const bins = Array.from({ length: nb }, () => []);
+    const inVis = new Uint8Array(N * N); for (const p of vis) inVis[p] = 1;
+    for (let idx = 0; idx < N * N; idx++) {
+      if (!lo[idx] || old[idx] || inVis[idx]) continue;
+      const [x, y] = toXY(idx), dx = x - O[0], dy = y - O[1], s = dx * ux + dy * uy;
+      if (s <= 0 || s > SMAX || Math.abs(dx * uy - dy * ux) > 3 + 0.3 * s) continue;
+      bins[Math.floor(s / MM)].push(idx);
+    }
+    const lat = p => { const [x, y] = toXY(p); return (x - O[0]) * uy - (y - O[1]) * ux; };
+    // runs: tummat välit jäljen pään jälkeen [alku, loppu] (mm linjaa pitkin)
+    let off = 0, lastVis = 0, runs = [[0, 0]], inDark = true, light = 0, lightGap = false; const ext = [];
+    for (let b = 0; b * MM < SMAX; b++) {
+      const s = (b + 0.5) * MM, w = 4 + 0.25 * (s - lastVis);
+      const near = bins[b].filter(p => Math.abs(lat(p) - off) <= w);
+      const prevN = b > 0 ? bins[b - 1].filter(p => Math.abs(lat(p) - off) <= w).length : 0;
+      if (near.length && near.length + prevN >= 2) {   // tikka näkyy (ei yksittäinen kohinapiste)
+        off = near.reduce((a, p) => a + lat(p), 0) / near.length;
+        lastVis = s; runs = [[s, s]]; inDark = true; light = 0; lightGap = false; ext.push(...near); continue;
+      }
+      const x = O[0] + s * ux + off * uy, y = O[1] + s * uy - off * ux, idx = pix(x, y);
+      if (idx < 0 || !refImg.ok[idx]) break;
+      if (dark(idx)) { if (inDark) runs[runs.length - 1][1] = s; else runs.push([s, s]); inDark = true; light = 0; }
+      else if (hide(idx)) { inDark = false; light = 0; }  // tikan (sulan) värinen alusta: ei ratkaise
+      else {                                         // vaalea: tikka näkyisi tässä
+        inDark = false; if (++light >= 2 && runs.length === 1) lightGap = true;
+        if (light >= 3) break;                       // yli 3 mm vaaleaa ilman tikkaa: ei pelkkä lanka
+      }
+    }
+    const all = ext.length ? vis.concat(ext) : vis, T = ext.length ? findTip(all, F) : P;
+    // Kärki on ensimmäisellä tummalla välillä (sulan värisen alueen takana vain, jos jälki loppuu siihen).
+    const r0 = runs[0], hid = r0[1] - r0[0] >= 3 ? r0 : r0[1] - r0[0] < MM && !lightGap && runs[1] && runs[1][1] - runs[1][0] >= 3 ? runs[1] : null;
+    if (!hid) return T;
+    // Kapea jälki (kärki tai runko näkyy) tai tikka näkyy tummalla alustalla: jäljen pää on kärki.
+    // Sulka on leveä, joten sen pää mustalla ei kelpaa tähän.
+    let onDark = 0, lmin = Infinity, lmax = -Infinity;
+    for (const p of all) {
+      const [x, y] = toXY(p), dx = x - T[0], dy = y - T[1], s = dx * ux + dy * uy;
+      if (s > 2 || s < -6) continue;
+      const l = dx * uy - dy * ux; lmin = Math.min(lmin, l); lmax = Math.max(lmax, l);
+      if (dark(p)) onDark++;
+    }
+    if (lmax - lmin < 10 || (onDark >= 2 && lmax - lmin < 15)) return T;
+    stats.hidden = hid[1] - hid[0];
+    const sm = (hid[0] + hid[1]) / 2;
+    return [O[0] + sm * ux + off * uy, O[1] + sm * uy - off * ux];
+  }
+
   /**
    * Käsittele viimeksi kaapattu kehys (Tracker.grab) homografialla Hb. Palauttaa tapahtuman tai null:
    *  { type: 'dart', x, y, area, pts }  uusi nuoli, kärki taulun koordinaateissa (mm)
@@ -218,22 +320,37 @@ const Detector = (() => {
     ref = cur;
     if (area > MAX_AREA) { stats.last = 'iso muutos ' + area; return { type: 'scene', area }; }
     // Ehdokkaat: muutosalueet, jotka eivät ole pääosin vanhan nuolen kohdalla eivätkä katoamisia.
-    let best = null, why = 'hajanainen muutos ' + area;
-    for (const c of components(m, MIN_AREA)) {
+    let best = null, why = 'hajanainen muutos ' + area; const cands = [];
+    for (const c of components(m, 10)) {
       let onOld = 0, gone = 0;
       for (const p of c) { onOld += old[p]; if (!baseRaw[p]) gone++; }
       if (onOld > 0.5 * c.length) { why = 'vanha nuoli liikkui'; continue; }
       if (gone > 0.6 * c.length) { why = 'nuoli poistui'; continue; }
-      if (!best || c.length > best.length) best = c;
+      cands.push(c);
+      if (c.length >= MIN_AREA && (!best || c.length > best.length)) best = c;
     }
     if (!best) { stats.last = why; return null; }
+    // Tikka voi jakautua useaksi alueeksi, jos osa siitä on taustan värinen (esim. punainen sulka
+    // punaisen renkaan päällä): yhdistetään enintään ~10 mm:n päässä olevat alueet.
+    cands.splice(cands.indexOf(best), 1);
+    for (let merged = true; merged;) {
+      merged = false;
+      const near = new Uint8Array(N * N); paint(near, best, 7);
+      for (let k = 0; k < cands.length; k++) {
+        const c = cands[k];
+        if (!c.some(p => near[p])) continue;
+        best = best.concat(c); cands.splice(k, 1); merged = true; break;
+      }
+    }
     // Kärki etsitään vain uuden nuolen pikseleistä (ei vanhan nuolen kohdalta, jos alueet koskettavat).
     // Ohut kärki voi erottua taustasta heikosti (esim. hopeinen kärki beigellä): kasvatetaan aluetta
     // matalammalla kynnyksellä, mutta vain löydetyn nuolen vierestä.
-    const tipPix = grow(best, diff(cur, ref0, T_LO)).filter(p => !old[p]);
-    const [x, y] = findTip(tipPix.length >= 3 ? tipPix : best, cameraFoot(Hb));
+    const lo = diff(cur, ref0, T_LO), F = cameraFoot(Hb);
+    const tipPix = grow(best, lo).filter(p => !old[p]);
+    stats.hidden = 0;
+    const [x, y] = traceTip(tipPix.length >= 3 ? tipPix : best, best, lo, F, ref0, cur);
     paint(old, best, 2); nDarts++;
-    stats.last = 'nuoli ' + best.length;
+    stats.last = 'nuoli ' + best.length + (stats.hidden ? ', kärki piilossa' : '');
     const pts = [];
     for (let k = 0; k < best.length; k += Math.max(1, Math.floor(best.length / 300))) {
       const p = best[k], i = p % N; pts.push([BX[i], BY[(p - i) / N]]);

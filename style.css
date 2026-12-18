@@ -20,6 +20,8 @@ button:disabled{opacity:.3}
 .row>*{flex:1}
 label{display:block;margin:10px 0 4px;color:var(--mute)}
 .file{display:block;margin:0;color:var(--ink)}
+.chk{display:flex;align-items:center;gap:10px;color:var(--ink);margin:4px 0 8px}
+.chk input{width:22px;height:22px;margin:0;accent-color:var(--red)}
 input,select{width:100%;padding:12px;border-radius:10px;border:2px solid var(--line);background:var(--panel);color:var(--ink);font:inherit}
 .go{width:100%;margin-top:18px;background:var(--red);border-color:var(--red);font-size:18px;padding:14px}
 

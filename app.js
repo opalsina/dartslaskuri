@@ -100,14 +100,51 @@ function stopCamera() {
 const CAL_KEY = 'darts-kalibrointi';
 let pts = [], Hi = null, Hb = null;   // Hi: kuva → taulu, Hb: taulu → kuva
 
+function saveCalibration() {
+  try { localStorage.setItem(CAL_KEY, JSON.stringify(pts)); } catch (e) {}
+}
 function setPoints(p) {
   pts = p;
+  track.ok = false; track.inliers = [];
   if (pts.length === 4) {
     Hi = homog(pts, BP); Hb = homog(BP, pts);
-    try { localStorage.setItem(CAL_KEY, JSON.stringify(pts)); } catch (e) {}
+    saveCalibration();
   } else {
     Hi = Hb = null;
   }
+}
+function inv3(m) {
+  const [a, b, c, d, e, f, g, h, i] = m;
+  const A = e * i - f * h, B = f * g - d * i, C = d * h - e * g;
+  const r = [A, c * h - b * i, b * f - c * e, B, a * i - c * g, c * d - a * f, C, b * g - a * h, a * e - b * d];
+  const s = r[8];
+  return r.map(x => x / s);
+}
+// Uusi homografia seurannasta: päivitetään myös 4 kalibrointipistettä, jotta tallennus toimii kuten ennen.
+function applyH(H) {
+  Hb = H; Hi = inv3(H);
+  pts = BP.map(([x, y]) => ap(Hb, x, y));
+}
+
+/* ---------- Taulun seuranta (tracker.js) ---------- */
+const TRACK_KEY = 'darts-seuranta';
+const track = { on: localStorage.getItem(TRACK_KEY) !== '0', ok: false, inliers: [], last: 0, saved: 0 };
+
+function trackStep() {
+  const src = source();
+  if (!track.on || !Hb || pts.length < 4 || !src) return;
+  const now = performance.now();
+  if (now - track.last < 80) return;          // noin 12 kertaa sekunnissa
+  track.last = now;
+  const wasOk = track.ok;
+  const r = Tracker.refine(src, Hb);
+  if (!r) return;
+  track.ok = r.good; track.inliers = r.inliers;
+  if (r.good) {
+    applyH(r.H);
+    if (now - track.saved > 2000) { saveCalibration(); track.saved = now; }
+  }
+  if (wasOk !== track.ok) { updateHint(); if (view === 'calib') calibStatus(); }
 }
 function loadCalibration() {
   try {
@@ -131,8 +168,12 @@ function calibStatus() {
       : 'Käynnistä kamera tai lataa kuva taulusta.';
   } else if (pts.length < 4) {
     st.innerHTML = `<b>${pts.length + 1}/4:</b> Napauta ${NAMES[pts.length]} kohta taulun ulkoreunalla (tuplarenkaan ulkoreuna, sektorin keskellä).`;
-  } else {
+  } else if (!track.on) {
     st.textContent = 'Valmis. Tarkista, että renkaat osuvat taulun renkaiden päälle.';
+  } else if (track.ok) {
+    st.textContent = 'Valmis. Taulu tunnistettu väreistä ja seurannassa. Siniset pisteet ovat löydettyjä reunakohtia.';
+  } else {
+    st.textContent = 'Taulua ei tunnisteta. Varmista, että koko taulu näkyy ja on hyvin valaistu, tai kalibroi uudelleen.';
   }
   $('#btn-cam').hidden = useVid;
 }
@@ -142,7 +183,8 @@ const cvCal = $('#cv-calib'), cvGame = $('#cv-game');
 let mark = null;   // viimeisin napautus pelinäkymässä {x, y, t}
 
 function overlay(cv, cx) {
-  const W = cv.width, H = cv.height, k = Math.max(W, H) / 960;
+  // k = kuvapikseleitä yhtä näytön CSS-pikseliä kohden, jotta viivat ja tekstit ovat aina samankokoisia näytöllä
+  const W = cv.width, H = cv.height, k = W / (cv.clientWidth || W);
   const P = (bx, by) => { const [u, v] = ap(Hb, bx, by); return [u * W, v * H]; };
   if (Hb) {
     cx.strokeStyle = '#ffe066'; cx.lineWidth = 2 * k;
@@ -161,7 +203,20 @@ function overlay(cv, cx) {
       cx.beginPath(); cx.moveTo(u1, v1); cx.lineTo(u2, v2); cx.stroke();
     }
   }
-  if (view === 'calib') {
+  if (view === 'calib' && track.on && track.ok) {
+    cx.fillStyle = '#4fc3f7';
+    for (const p of track.inliers) cx.fillRect(p[2] * W - 1.5 * k, p[3] * H - 1.5 * k, 3 * k, 3 * k);
+  }
+  if (Hb && pts.length === 4 && track.on && source()) {
+    const txt = track.ok ? 'Taulu seurannassa' : 'Taulu kadoksissa';
+    cx.font = `600 ${13 * k}px sans-serif`;
+    const tw = cx.measureText(txt).width;
+    cx.fillStyle = 'rgba(0,0,0,.55)'; cx.fillRect(6 * k, 6 * k, tw + 30 * k, 22 * k);
+    cx.fillStyle = track.ok ? '#5fd68a' : '#e0503a';
+    cx.beginPath(); cx.arc(16 * k, 17 * k, 4.5 * k, 0, 7); cx.fill();
+    cx.fillStyle = '#fff'; cx.fillText(txt, 26 * k, 22 * k);
+  }
+  if (view === 'calib' && pts.length < 4) {
     pts.forEach(([x, y], i) => {
       cx.fillStyle = '#e0503a'; cx.beginPath(); cx.arc(x * W, y * H, 8 * k, 0, 7); cx.fill();
       cx.fillStyle = '#fff'; cx.font = `${16 * k}px sans-serif`; cx.fillText(i + 1, x * W + 10 * k, y * H - 10 * k);
@@ -175,6 +230,7 @@ function overlay(cv, cx) {
 function frame() {
   const cv = view === 'calib' ? cvCal : view === 'game' ? cvGame : null;
   if (cv) {
+    trackStep();
     const cx = cv.getContext('2d'), src = source();
     if (src) {
       const w = src.videoWidth || src.naturalWidth, h = src.videoHeight || src.naturalHeight;
@@ -257,11 +313,15 @@ function undo() {
   if (!hist.length) return;
   S = JSON.parse(hist.pop()); mult = 1; render();
 }
-function render() {
-  if (!S) return;
+function updateHint() {
   $('#tap-hint').textContent = !Hi ? 'Kalibroi kamera, niin voit napauttaa osumia kuvaan.'
     : !source() ? 'Kamera ei ole päällä. Paina "Kalibroi" ja käynnistä kamera.'
+    : track.on && !track.ok ? 'Taulu kadoksissa: suuntaa kamera tauluun. Näppäimistö toimii aina.'
     : 'Napauta osumakohtaa kuvassa tai käytä näppäimistöä.';
+}
+function render() {
+  if (!S) return;
+  updateHint();
   const cur = S.p[S.cur], left = 3 - S.turn.length;
   const co = S.over ? null : checkout(cur.rem, left);
   let h = `<div class="sub">${S.start} · ensin ${S.legs} leg${S.legs > 1 ? 'iä' : 'iin'}</div><div class="players">`;
@@ -290,6 +350,12 @@ $('#btn-start').onclick = () => {
 };
 $('#btn-cam').onclick = () => startCamera().then(calibStatus);
 $('#btn-recal').onclick = resetCalibration;
+$('#chk-track').checked = track.on;
+$('#chk-track').onchange = e => {
+  track.on = e.target.checked; track.ok = false; track.inliers = [];
+  try { localStorage.setItem(TRACK_KEY, track.on ? '1' : '0'); } catch (err) {}
+  calibStatus(); updateHint();
+};
 $('#btn-to-game').onclick = () => show('game');
 $('#file').onchange = e => {
   const f = e.target.files[0]; if (!f) return;

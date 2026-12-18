@@ -1,7 +1,7 @@
 // Offline-välimuisti. Kasvata versiota aina, kun julkaiset muutoksia.
-const CACHE = 'darts-v2';
+const CACHE = 'darts-v3';
 const FILES = [
-  './', 'index.html', 'style.css', 'tracker.js', 'app.js', 'manifest.webmanifest',
+  './', 'index.html', 'style.css', 'tracker.js', 'detector.js', 'app.js', 'manifest.webmanifest',
   'icon-192.png', 'icon-512.png', 'fonts/oswald.woff2'
 ];
 

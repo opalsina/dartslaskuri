@@ -231,11 +231,11 @@ const Tracker = (() => {
   }
 
   /**
-   * Tarkenna homografia nykyisestä kuvasta. Iteroidaan, kunnes tulos ei enää muutu (enintään maxIter kierrosta).
-   * Palauttaa { H, good, inliers, rms, nRot } tai null, jos kuvaa ei saatu.
+   * Tarkenna homografia viimeksi kaapatusta kuvasta (ks. grab). Iteroidaan, kunnes tulos ei enää muutu
+   * (enintään maxIter kierrosta). Palauttaa { H, good, inliers, rms, nRot }.
    */
-  function refine(src, Hb0, maxIter = 6) {
-    if (!grab(src)) return null;
+  function refine(Hb0, maxIter = 6) {
+    if (!data) return null;
     let Hb = Hb0, res = null, flipped = false;
     for (let i = 0; i < maxIter; i++) {
       const r = robustFit(collect(Hb));
@@ -253,5 +253,6 @@ const Tracker = (() => {
     return { H: res.H, good, inliers: res.inliers, rms: res.rms, nRot };
   }
 
-  return { refine };
+  // grab(src): kaappaa kehys (yhteinen seurannalle ja nuolen tunnistukselle), frame(): kaapatun kehyksen pikselit
+  return { grab, refine, frame: () => ({ data, W, H }) };
 })();

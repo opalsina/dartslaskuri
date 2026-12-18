@@ -63,7 +63,7 @@ function show(v) {
   view = v;
   for (const id of ['setup', 'calib', 'game']) $('#view-' + id).hidden = id !== v;
   if (v === 'calib') calibStatus();
-  if (v === 'game') render();
+  if (v === 'game') { Detector.reset(); render(); }
 }
 
 /* ================= Kamera / kuvalähde ================= */
@@ -126,25 +126,45 @@ function applyH(H) {
   pts = BP.map(([x, y]) => ap(Hb, x, y));
 }
 
-/* ---------- Taulun seuranta (tracker.js) ---------- */
-const TRACK_KEY = 'darts-seuranta';
+/* ---------- Konenäkö: taulun seuranta (tracker.js) ja nuolen tunnistus (detector.js) ---------- */
+const TRACK_KEY = 'darts-seuranta', DETECT_KEY = 'darts-tunnistus';
 const track = { on: localStorage.getItem(TRACK_KEY) !== '0', ok: false, inliers: [], last: 0, saved: 0 };
+const det = { on: localStorage.getItem(DETECT_KEY) !== '0', last: null, msg: '' };
 
-function trackStep() {
+function visionStep() {
   const src = source();
-  if (!track.on || !Hb || pts.length < 4 || !src) return;
+  if (!Hb || pts.length < 4 || !src) return;
+  const detecting = view === 'game' && det.on && S && !S.over;
+  if (!track.on && !detecting) return;
   const now = performance.now();
-  if (now - track.last < 80) return;          // noin 12 kertaa sekunnissa
+  if (now - track.last < 100) return;          // noin 10 kertaa sekunnissa
   track.last = now;
-  const wasOk = track.ok;
-  const r = Tracker.refine(src, Hb);
-  if (!r) return;
-  track.ok = r.good; track.inliers = r.inliers;
-  if (r.good) {
-    applyH(r.H);
-    if (now - track.saved > 2000) { saveCalibration(); track.saved = now; }
+  if (!Tracker.grab(src)) return;
+  if (track.on) {
+    const wasOk = track.ok, r = Tracker.refine(Hb);
+    if (r) {
+      track.ok = r.good; track.inliers = r.inliers;
+      if (r.good) {
+        applyH(r.H);
+        if (now - track.saved > 2000) { saveCalibration(); track.saved = now; }
+      }
+    }
+    if (wasOk !== track.ok) { updateHint(); if (view === 'calib') calibStatus(); }
   }
-  if (wasOk !== track.ok) { updateHint(); if (view === 'calib') calibStatus(); }
+  // Tunnistus vain, kun taulun paikka tiedetään (seuranta lukittu tai seuranta pois päältä).
+  if (detecting && (!track.on || track.ok)) {
+    const ev = Detector.tick(Hb);
+    if (ev) onDetect(ev, now);
+  }
+}
+
+function onDetect(ev, now) {
+  if (ev.type === 'clear') { det.msg = 'Tikat poistettu. Heitä!'; updateHint(); return; }
+  if (ev.type !== 'dart') return;
+  const [name] = score(ev.x, ev.y), d = scoreToDart(name);
+  det.last = { x: ev.x, y: ev.y, name, pts: ev.pts, t: now };
+  det.msg = `Tunnistettu: ${name}. Jos väärin, paina Kumoa ja napauta oikeaa kohtaa.`;
+  dart(d.v, d.m);
 }
 function loadCalibration() {
   try {
@@ -154,6 +174,7 @@ function loadCalibration() {
 }
 function resetCalibration() {
   setPoints([]);
+  Detector.fullReset();
   try { localStorage.removeItem(CAL_KEY); } catch (e) {}
   $('#res').textContent = '';
   calibStatus();
@@ -222,6 +243,17 @@ function overlay(cv, cx) {
       cx.fillStyle = '#fff'; cx.font = `${16 * k}px sans-serif`; cx.fillText(i + 1, x * W + 10 * k, y * H - 10 * k);
     });
   }
+  // Viimeksi tunnistettu nuoli: muutosalue (sininen) ja kärki (punainen rengas + tulos), 5 s.
+  if (view === 'game' && det.last && Hb && performance.now() - det.last.t < 5000) {
+    cx.fillStyle = 'rgba(79,195,247,.8)';
+    for (const [x, y] of det.last.pts) { const [u, v] = P(x, y); cx.fillRect(u - 1.5 * k, v - 1.5 * k, 3 * k, 3 * k); }
+    const [u, v] = P(det.last.x, det.last.y);
+    cx.strokeStyle = '#e0503a'; cx.lineWidth = 3 * k;
+    cx.beginPath(); cx.arc(u, v, 9 * k, 0, 7); cx.stroke();
+    cx.font = `700 ${16 * k}px sans-serif`; cx.lineWidth = 4 * k; cx.strokeStyle = '#000';
+    cx.strokeText(det.last.name, u + 12 * k, v - 10 * k);
+    cx.fillStyle = '#fff'; cx.fillText(det.last.name, u + 12 * k, v - 10 * k);
+  }
   if (mark && (view === 'calib' || performance.now() - mark.t < 1500)) {
     cx.strokeStyle = '#fff'; cx.lineWidth = 3 * k;
     cx.beginPath(); cx.arc(mark.x * W, mark.y * H, 10 * k, 0, 7); cx.stroke();
@@ -230,7 +262,7 @@ function overlay(cv, cx) {
 function frame() {
   const cv = view === 'calib' ? cvCal : view === 'game' ? cvGame : null;
   if (cv) {
-    trackStep();
+    visionStep();
     const cx = cv.getContext('2d'), src = source();
     if (src) {
       const w = src.videoWidth || src.naturalWidth, h = src.videoHeight || src.naturalHeight;
@@ -277,6 +309,7 @@ function startGame() {
   const sc = +$('#sc').value, mk = n => ({ n: n.trim() || 'Pelaaja', rem: sc, legs: 0, pts: 0, darts: 0 });
   S = { start: sc, legs: +$('#lg').value, p: [mk($('#a').value), mk($('#b').value)], cur: 0, starter: 0, turn: [], ts: sc, msg: '', over: false };
   hist = []; mult = 1;
+  Detector.fullReset(); det.last = null; det.msg = '';
 }
 function endTurn() {
   const p = S.p[S.cur];
@@ -307,17 +340,26 @@ function dart(v, m) {
     p.rem = nr;
     if (S.turn.length === 3) endTurn();
   }
+  // Vuoro päättyi (3 tikkaa, yli tai legi voitettu): tunnistus odottaa, että tikat poistetaan taulusta.
+  if (!S.turn.length) Detector.setWaiting(true);
   mult = 1; render();
 }
 function undo() {
   if (!hist.length) return;
-  S = JSON.parse(hist.pop()); mult = 1; render();
+  S = JSON.parse(hist.pop()); mult = 1;
+  // Kumottiin vuoron viimeinen tikka: vuoro jatkuu, joten tikkojen poistoa ei enää odoteta.
+  if (S.turn.length && Detector.waiting) Detector.resume();
+  render();
 }
 function updateHint() {
+  const waiting = det.on && Detector.waiting;
   $('#tap-hint').textContent = !Hi ? 'Kalibroi kamera, niin voit napauttaa osumia kuvaan.'
     : !source() ? 'Kamera ei ole päällä. Paina "Kalibroi" ja käynnistä kamera.'
     : track.on && !track.ok ? 'Taulu kadoksissa: suuntaa kamera tauluun. Näppäimistö toimii aina.'
+    : waiting ? 'Vuoro vaihtui. Poista tikat taulusta, niin tunnistus jatkuu.'
+    : det.on ? (det.msg || 'Tunnistus päällä: heitä. Voit myös napauttaa osumakohtaa kuvassa.')
     : 'Napauta osumakohtaa kuvassa tai käytä näppäimistöä.';
+  $('#btn-cleared').hidden = !(waiting && Hi && source());
 }
 function render() {
   if (!S) return;
@@ -387,6 +429,13 @@ $('#score').addEventListener('click', e => {
 $('#btn-undo').onclick = undo;
 $('#btn-calib').onclick = () => { mark = null; show('calib'); };
 $('#btn-new').onclick = () => show('setup');
+$('#btn-cleared').onclick = () => { Detector.markCleared(); det.msg = 'Heitä!'; updateHint(); };
+$('#chk-detect').checked = det.on;
+$('#chk-detect').onchange = e => {
+  det.on = e.target.checked;
+  try { localStorage.setItem(DETECT_KEY, det.on ? '1' : '0'); } catch (err) {}
+  Detector.reset(); updateHint();
+};
 
 /* ================= Käynnistys ================= */
 loadCalibration();

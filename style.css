@@ -31,6 +31,7 @@ input,select{width:100%;padding:12px;border-radius:10px;border:2px solid var(--l
 #view-game .cam{max-height:38vh}
 #st{min-height:48px;font-size:17px;margin-top:8px}
 #res{font-size:40px;font-weight:700;min-height:52px}
+.wide{display:block;width:100%;margin:0 0 8px}
 #tap-hint{text-align:center;margin:4px 0 8px;min-height:1.4em}
 
 /* Laskuri */

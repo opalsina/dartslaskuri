@@ -47,16 +47,19 @@
 <section id="view-game" class="view" hidden>
   <canvas id="cv-game" class="cam" width="960" height="540" aria-label="Kamerakuva, napauta osumaa"></canvas>
   <small id="tap-hint"></small>
+  <button id="btn-cleared" class="pri wide" hidden>Tikat poistettu</button>
   <div id="score"></div>
   <div class="row">
     <button id="btn-undo">Kumoa</button>
     <button id="btn-calib">Kalibroi</button>
     <button id="btn-new">Uusi peli</button>
   </div>
+  <label class="chk"><input type="checkbox" id="chk-detect" checked> Tunnista heitot kameralla automaattisesti</label>
 </section>
 
 </div>
 <script src="tracker.js"></script>
+<script src="detector.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

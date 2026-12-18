@@ -1,0 +1,55 @@
+@font-face{font-family:Oswald;src:url(fonts/oswald.woff2) format('woff2');font-weight:200 700;font-display:swap}
+:root{--bg:#17382c;--panel:#1f4a39;--ink:#f3ead6;--mute:#a9bfae;--red:#e0503a;--line:#35664f;--on:#0f2a20;color-scheme:dark;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif;min-height:100vh}
+[hidden]{display:none!important}
+.wrap{max-width:720px;margin:0 auto;padding:14px}
+h1{font:700 26px Oswald,Impact,sans-serif;margin:4px 0 14px;letter-spacing:.5px}
+.num{font-family:Oswald,Impact,"Arial Narrow",sans-serif}
+small{color:var(--mute);display:block}
+
+/* Painikkeet ja lomakkeet */
+button,.file{font:inherit;font-weight:600;border-radius:10px;padding:12px 14px;background:var(--panel);color:var(--ink);border:2px solid var(--line);cursor:pointer;text-align:center}
+button:focus-visible,.file:focus-within{outline:3px solid var(--ink);outline-offset:2px}
+button:active{transform:scale(.96)}
+button:disabled{opacity:.3}
+.pri{background:var(--red);border-color:var(--red)}
+.file input{display:none}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}
+.row>*{flex:1}
+label{display:block;margin:10px 0 4px;color:var(--mute)}
+.file{display:block;margin:0;color:var(--ink)}
+input,select{width:100%;padding:12px;border-radius:10px;border:2px solid var(--line);background:var(--panel);color:var(--ink);font:inherit}
+.go{width:100%;margin-top:18px;background:var(--red);border-color:var(--red);font-size:18px;padding:14px}
+
+/* Kamerakuva */
+.cam{display:block;max-width:100%;width:auto;height:auto;margin:0 auto;border-radius:12px;border:2px solid var(--line);background:var(--on);touch-action:manipulation}
+#view-calib .cam{width:100%}
+#view-game .cam{max-height:38vh}
+#st{min-height:48px;font-size:17px;margin-top:8px}
+#res{font-size:40px;font-weight:700;min-height:52px}
+#tap-hint{text-align:center;margin:4px 0 8px;min-height:1.4em}
+
+/* Laskuri */
+.sub{color:var(--mute);text-align:center;font-size:14px;margin-bottom:6px}
+.players{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.pl{background:var(--panel);border:2px solid var(--line);border-radius:14px;padding:8px 12px;text-align:center}
+.pl.on{border-color:var(--red)}
+.pl .n{color:var(--mute);font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pl.on .n{color:var(--ink);font-weight:600}
+.pl .r{font-size:52px;line-height:1.05;font-weight:700}
+.pl .s{color:var(--mute);font-size:14px}
+.co{min-height:26px;margin:8px 0 2px;text-align:center;font-size:18px}
+.co b{color:var(--red)}
+.slots{display:flex;gap:8px;justify-content:center;margin:6px 0}
+.slot{width:76px;height:40px;border:2px dashed var(--line);border-radius:10px;display:grid;place-items:center;font-size:20px;font-weight:700}
+.slot.f{border-style:solid;border-color:var(--ink)}
+.msg{min-height:24px;text-align:center;color:var(--red);font-weight:600}
+.mult{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:6px 0}
+.mult button{padding:10px 0}
+.mult button.sel{background:var(--ink);color:var(--on);border-color:var(--ink)}
+.pad{display:grid;grid-template-columns:repeat(5,1fr);gap:6px}
+.pad button{padding:11px 0}
+.pad button.x{background:var(--red);border-color:var(--red)}
+.win{background:var(--ink);color:var(--on);border-radius:14px;padding:14px;text-align:center;margin:12px 0;font-weight:700;font-size:20px}

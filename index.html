@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="fi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Darts</title>
+<meta name="theme-color" content="#17382c">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Darts">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="wrap">
+
+<!-- 1. Pelin asetukset -->
+<section id="view-setup" class="view">
+  <h1>Darts-pistelasku</h1>
+  <label for="a">Pelaaja 1</label><input id="a" value="Pelaaja 1">
+  <label for="b">Pelaaja 2</label><input id="b" value="Pelaaja 2">
+  <label for="sc">Aloituspisteet</label>
+  <select id="sc"><option>501</option><option>301</option><option>701</option></select>
+  <label for="lg">Ensin kuinka moneen legiin</label>
+  <select id="lg"><option>1</option><option>2</option><option selected>3</option><option>5</option></select>
+  <button class="go" id="btn-start">Aloita peli</button>
+</section>
+
+<!-- 2. Kameran kalibrointi -->
+<section id="view-calib" class="view" hidden>
+  <h1>Kalibrointi</h1>
+  <canvas id="cv-calib" class="cam" width="960" height="540" aria-label="Kamerakuva"></canvas>
+  <div id="st"></div>
+  <div class="row">
+    <button class="pri" id="btn-cam">Käynnistä kamera</button>
+    <label class="file">Lataa kuva<input type="file" id="file" accept="image/*"></label>
+    <button id="btn-recal">Kalibroi uudelleen</button>
+  </div>
+  <div id="res" class="num"></div>
+  <small>Kalibroinnin jälkeen voit napauttaa kuvaa ja tarkistaa osuman pisteet.</small>
+  <button class="go" id="btn-to-game">Peliin</button>
+</section>
+
+<!-- 3. Peli: kamera ylhäällä, laskuri alla -->
+<section id="view-game" class="view" hidden>
+  <canvas id="cv-game" class="cam" width="960" height="540" aria-label="Kamerakuva, napauta osumaa"></canvas>
+  <small id="tap-hint"></small>
+  <div id="score"></div>
+  <div class="row">
+    <button id="btn-undo">Kumoa</button>
+    <button id="btn-calib">Kalibroi</button>
+    <button id="btn-new">Uusi peli</button>
+  </div>
+</section>
+
+</div>
+<script src="app.js"></script>
+</body>
+</html>
